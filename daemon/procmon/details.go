@@ -270,6 +270,15 @@ func (p *Process) ReadRoot() {
 // - /proc/<pid>/cmdline and /proc/<pid>/maps empty
 // - /proc/<pid>/exe can't be read
 func (p *Process) ReadPath() error {
+	wasEmpty := p.Path == ""
+	err := p.readPath()
+	if wasEmpty {
+		p.applyStoreAlias()
+	}
+	return err
+}
+
+func (p *Process) readPath() error {
 	// avoid rereading the path
 	if p.Path != "" && core.IsAbsPath(p.Path) {
 		return nil
@@ -290,12 +299,18 @@ func (p *Process) ReadPath() error {
 	if err != nil {
 		return err
 	}
-	p.SetPath(link)
+	p.setPath(link)
 	return nil
 }
 
 // SetPath sets the path of the process, and fixes it if it's needed.
 func (p *Process) SetPath(path string) {
+	p.setPath(path)
+	p.applyStoreAlias()
+}
+
+func (p *Process) setPath(path string) {
+	p.storePath = ""
 	p.Path = path
 	p.CleanPath()
 	p.ReadRoot()
@@ -477,7 +492,7 @@ func (p *Process) CleanPath() {
 
 	// We may receive relative paths from kernel, but the path of a process must be absolute
 	if core.IsAbsPath(p.Path) == false {
-		if err := p.ReadPath(); err != nil {
+		if err := p.readPath(); err != nil {
 			log.Debug("ClenPath() error reading process path%s", err)
 			return
 		}
@@ -545,7 +560,7 @@ func (p *Process) ComputeChecksum(algo string) {
 	//   Path cannot be trusted, because multiple processes with the same path
 	//   can coexist in different namespaces.
 	//   The real path is /proc/<pid>/root/<path-to-the-binary>
-	paths := []string{p.pathExe, p.RealPath, p.Path}
+	paths := []string{p.pathExe, p.RealPath, p.imagePath()}
 
 	var h hash.Hash
 	if algo == HashMD5 {
@@ -598,6 +613,14 @@ func (p *Process) ComputeChecksum(algo string) {
 	return
 }
 
+// imagePath returns the path of the binary as mapped by the kernel.
+func (p *Process) imagePath() string {
+	if p.storePath != "" {
+		return p.storePath
+	}
+	return p.Path
+}
+
 // MemoryMapping represents a memory mapping region
 type MemoryMapping struct {
 	StartAddr uint64
@@ -607,7 +630,7 @@ type MemoryMapping struct {
 // DumpImage reads the memory of the current process, and returns it
 // as byte array.
 func (p *Process) DumpImage() ([]byte, error) {
-	return p.dumpFileImage(p.Path)
+	return p.dumpFileImage(p.imagePath())
 }
 
 // dumpFileImage will dump the memory region of a file mapped by this process.
@@ -623,7 +646,7 @@ func (p *Process) dumpFileImage(filePath string) ([]byte, error) {
 	defer mapsFile.Close()
 
 	if filePath == "" {
-		filePath = p.Path
+		filePath = p.imagePath()
 	}
 
 	size := 0

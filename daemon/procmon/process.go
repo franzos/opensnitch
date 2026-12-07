@@ -92,6 +92,9 @@ type Process struct {
 	pathMem     string
 	pathIO      string
 
+	// storePath is the store path behind an aliased Path.
+	storePath string
+
 	// Path is the absolute path to the binary
 	Path string
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"time"
 
 	"github.com/evilsocket/opensnitch/daemon/core"
 	"github.com/evilsocket/opensnitch/daemon/log"
@@ -14,6 +15,8 @@ import (
 
 // we need to manually remove old connections from a bpf map
 
+const tcpLookupRetries = 3
+
 // GetPid looks up process pid in a bpf map.
 // If it's not found, it searches already-established TCP connections.
 // Returns the process if found.
@@ -22,6 +25,15 @@ import (
 func GetPid(proto string, srcPort uint, srcIP net.IP, dstIP net.IP, dstPort uint) (*procmon.Process, bool, error) {
 	if proc := getPidFromEbpf(proto, srcPort, srcIP, dstIP, dstPort); proc != nil {
 		return proc, false, nil
+	}
+	if proto == "tcp" || proto == "tcp6" {
+		// The SYN is queued from inside tcp_connect(), before the kretprobe stores the socket.
+		for range tcpLookupRetries {
+			time.Sleep(time.Millisecond)
+			if proc := getPidFromEbpf(proto, srcPort, srcIP, dstIP, dstPort); proc != nil {
+				return proc, false, nil
+			}
+		}
 	}
 	if findAddressInLocalAddresses(dstIP) {
 		// NOTE:

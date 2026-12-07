@@ -13,10 +13,23 @@ except Exception as e:
     is_pyinotify_available = False
     print("Error importing pyinotify:", e)
 
-DESKTOP_PATHS = tuple([
-    os.path.join(d, 'applications')
-    for d in os.getenv('XDG_DATA_DIRS', '/usr/share/').split(':')
-])
+DEFAULT_DATA_DIRS = '/usr/local/share:/usr/share'
+WRAPPED_NAME = re.compile(r'^\.(.+)-real$')
+
+def data_dirs():
+    dirs = os.getenv('XDG_DATA_DIRS') or DEFAULT_DATA_DIRS
+    return [d for d in dirs.split(':') if d]
+
+def desktop_paths():
+    return [os.path.join(d, 'applications') for d in data_dirs()]
+
+def unwrap(path):
+    """Map dir/.foo-real, the binary behind a wrapper script, to dir/foo."""
+    dirname, basename = os.path.split(path)
+    wrapped = WRAPPED_NAME.match(basename)
+    if wrapped is None:
+        return None
+    return os.path.join(dirname, wrapped.group(1))
 
 class LinuxDesktopParser(threading.Thread):
     def __init__(self):
@@ -41,7 +54,7 @@ class LinuxDesktopParser(threading.Thread):
             "res/terminal.svg"
         )
 
-        for desktop_path in DESKTOP_PATHS:
+        for desktop_path in desktop_paths():
             if not os.path.exists(desktop_path):
                 continue
             for desktop_file in glob.glob(os.path.join(desktop_path, '*.desktop')):
@@ -105,9 +118,10 @@ class LinuxDesktopParser(threading.Thread):
         # normally qt will find icons if the system is configured properly.
         # if it's not, qt won't be able to find the icon by using QIcon().fromTheme(""),
         # so we fallback to try to determine if the icon exist in some well known system paths.
-        for idir in glob.glob('/usr/share/icons/*/*/apps/*'):
-            if app_name in idir:
-                return idir
+        for data_dir in data_dirs():
+            for idir in glob.glob(os.path.join(data_dir, 'icons/*/*/apps/*')):
+                if app_name in os.path.basename(idir):
+                    return idir
 
         return None
 
@@ -144,35 +158,39 @@ class LinuxDesktopParser(threading.Thread):
                 # /path/binary or binary, so save both
                 self.apps[cmd] = (name, icon, desc, desktop_path)
                 self.apps[basename] = (name, icon, desc, desktop_path)
-                # if the command is a symlink, add the real binary too
-                if os.path.islink(cmd):
-                    link_to = os.path.realpath(cmd)
-                    self.apps[link_to] = (name, icon, desc, desktop_path)
+                # the process path may be the target of a chain of symlinks
+                if os.path.isabs(cmd):
+                    self.apps[os.path.realpath(cmd)] = (name, icon, desc, desktop_path)
         except:
             print("Exception parsing .desktop file ", desktop_path)
 
     def get_info_by_path(self, path, default_icon):
-        def_name = os.path.basename(path)
+        def_name = os.path.basename(unwrap(path) or path)
+        names = [os.path.basename(path), def_name]
         # apply fixes
         for orig, to in self.fixes.items():
             if path == orig:
                 path = to
                 break
 
-        app_name = self.apps.get(path)
-        if app_name != None:
-            return self.apps.get(path, (def_name, default_icon, "", None))
+        candidates = [path, os.path.realpath(path)]
+        for candidate in list(candidates):
+            unwrapped = unwrap(candidate)
+            if unwrapped is not None:
+                candidates += [unwrapped, os.path.realpath(unwrapped)]
+        candidates += names
 
-        app_name = self.apps.get(def_name)
-        if app_name != None:
-            return self.apps.get(def_name, (def_name, default_icon, "", None))
+        for candidate in candidates:
+            app = self.apps.get(candidate)
+            if app != None:
+                return app
 
         # last try to get a default terminal icon
         icon = self.discover_app_icon(def_name)
         if icon == None:
             icon = self.terminal_icon
 
-        return self.apps.get(def_name, (def_name, icon, "", None))
+        return (def_name, icon, "", None)
 
     def get_info_by_binname(self, name, default_icon):
         def_name = os.path.basename(name)
@@ -194,7 +212,7 @@ class LinuxDesktopParser(threading.Thread):
                             del self.apps[cmd]
                             break
 
-        for p in DESKTOP_PATHS:
+        for p in desktop_paths():
             if os.path.exists(p):
                 wm.add_watch(p,
                              pyinotify.IN_CLOSE_WRITE | pyinotify.IN_DELETE,

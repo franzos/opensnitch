@@ -46,6 +46,10 @@ ifeq ($(ARCH),arm)
 	# on previous archs, it fails with "SMP not supported on pre-ARMv6"
 	EXTRA_FLAGS += -D__LINUX_ARM_ARCH__=7
 endif
+ifeq ($(ARCH),x86)
+	# asm/ftrace.h errors out without it on kernels with CONFIG_FUNCTION_TRACER
+	EXTRA_FLAGS += -DCC_USING_FENTRY
+endif
 # https://best.openssf.org/Compiler-Hardening-Guides/Compiler-Options-Hardening-Guide-for-C-and-C++#enable-control-flow-and-branch-protection-against-return-oriented-programming-and-jump-oriented-programming-attacks
 ifeq ($(KERNEL_ARCH),x86_64)
 	EXTRA_FLAGS += -fcf-protection=full

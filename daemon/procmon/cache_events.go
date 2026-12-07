@@ -107,7 +107,7 @@ func (e *EventsStore) UpdateItem(proc *Process) {
 
 	// Avoid replacing new procs with old ones.
 	// This can occur when QueueEventsSize is > 0 and computing the checksum takes more time than expected.
-	if oldItem.Proc.Path != proc.Path && oldItem.Proc.Starttime > proc.Starttime {
+	if oldItem.Proc.imagePath() != proc.imagePath() && oldItem.Proc.Starttime > proc.Starttime {
 		log.Trace("skipping out-of-order updateItem: %s (%d) -> %s (%d)", oldItem.Proc.Path, oldItem.Proc.Starttime, proc.Path, proc.Starttime)
 		return
 	}
@@ -155,7 +155,7 @@ func (e *EventsStore) Update(oldProc, proc *Process) {
 	// forked process. Update cache.
 	// execEvent -> pid: 12345, /usr/bin/exec-wrapper
 	// execEvent -> pid: 12345, /usr/bin/telnet
-	if proc != nil && (proc.ID == oldProc.ID && proc.Path != oldProc.Path) {
+	if proc != nil && (proc.ID == oldProc.ID && proc.imagePath() != oldProc.imagePath()) {
 		e.ReplaceItem(oldProc, proc)
 		return
 	}
@@ -192,7 +192,7 @@ func (e *EventsStore) needsUpdate(cachedProc, proc *Process) bool {
 	// Without this, we would display for example "systemd is connecting to x.x.x.x:443",
 	// instead of "curl is connecting to ..."
 	// The previous pid+path will still exist as parent of the new child, in proc.Parent
-	if proc != nil && (proc.ID == cachedProc.ID && proc.Path != cachedProc.Path) {
+	if proc != nil && (proc.ID == cachedProc.ID && proc.imagePath() != cachedProc.imagePath()) {
 		return true
 	}
 
